@@ -1,0 +1,55 @@
+stalwart:
+  url: http://stalwart.mail.svc.cluster.local:8080
+config:
+  logLevel: info,stalwart_activesync=debug
+  maxBodyMb: 100
+admin:
+  existingSecret: eas-admin
+  existingSecretKey: token
+persistence:
+  storageClass: fast
+  size: 5Gi
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+  hosts:
+    - host: mail.example.org
+    - host: autodiscover.example.org
+  tls:
+    - secretName: mail-tls
+      hosts: [mail.example.org, autodiscover.example.org]
+metrics:
+  podAnnotations: true
+  serviceMonitor:
+    enabled: true
+    labels:
+      release: prometheus
+networkPolicy:
+  enabled: true
+  from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: mail
+      ports:
+        - port: 8080
+          protocol: TCP
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {memory: 512Mi}
+extraEnv:
+  - name: EXTRA
+    value: "{{ .Release.Name }}"
+extraObjects:
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: "{{ .Release.Name }}-extra"
+    data:
+      hello: world
