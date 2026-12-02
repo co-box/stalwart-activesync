@@ -1,0 +1,102 @@
+name: Helm
+
+# Lints and renders the chart in helm/ on every change, and publishes it as an
+# OCI artifact to ghcr.io/<owner>/charts/stalwart-activesync from the default
+# branch. A chart version is pushed once: bump `version` in Chart.yaml to
+# release a new one.
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "helm/**"
+      - ".github/workflows/helm.yml"
+  pull_request:
+    paths:
+      - "helm/**"
+      - ".github/workflows/helm.yml"
+  workflow_dispatch:
+
+env:
+  CHART_DIR: helm/stalwart-activesync
+  REGISTRY: ghcr.io
+  HELM_VERSION: v3.16.4
+  KUBECONFORM_VERSION: v0.6.7
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Install kubeconform
+        run: |
+          curl -sSfL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+            | tar -xz -C /usr/local/bin kubeconform
+
+      - name: Lint
+        run: |
+          for f in "$CHART_DIR"/ci/*-values.yaml; do
+            echo "::group::lint $f"
+            helm lint --strict "$CHART_DIR" -f "$f"
+            echo "::endgroup::"
+          done
+
+      - name: Render and validate
+        run: |
+          for f in "$CHART_DIR"/ci/*-values.yaml; do
+            echo "::group::template $f"
+            helm template eas "$CHART_DIR" -f "$f" --namespace mail > rendered.yaml
+            cat rendered.yaml
+            kubeconform -strict -summary \
+              -schema-location default \
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+              rendered.yaml
+            echo "::endgroup::"
+          done
+
+      - name: Required values are enforced
+        run: |
+          if helm template eas "$CHART_DIR" > /dev/null 2>&1; then
+            echo "rendering without stalwart.url should fail"; exit 1
+          fi
+
+  publish:
+    needs: lint
+    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login "$REGISTRY" -u "${{ github.actor }}" --password-stdin
+
+      - name: Package and push
+        run: |
+          owner="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          repo="oci://${REGISTRY}/${owner}/charts"
+          name="$(yq -r .name "$CHART_DIR/Chart.yaml")"
+          version="$(yq -r .version "$CHART_DIR/Chart.yaml")"
+          if helm show chart "${repo}/${name}" --version "$version" > /dev/null 2>&1; then
+            echo "::warning::${name} ${version} is already published; bump version in Chart.yaml to release changes."
+            exit 0
+          fi
+          helm package "$CHART_DIR" --destination dist
+          helm push "dist/${name}-${version}.tgz" "$repo"
+          {
+            echo "### Published ${name} ${version}"
+            echo '```sh'
+            echo "helm install eas ${repo}/${name} --version ${version}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

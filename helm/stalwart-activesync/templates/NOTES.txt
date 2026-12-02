@@ -1,0 +1,35 @@
+stalwart-activesync {{ .Chart.AppVersion }} is installed as {{ include "eas.fullname" . }} in {{ .Release.Namespace }}.
+
+Gateway:      http://{{ include "eas.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}
+Public URL:   {{ include "eas.publicUrl" . }}/Microsoft-Server-ActiveSync
+Stalwart:     {{ .Values.stalwart.url }}
+{{- if .Values.ingress.enabled }}
+Ingress:      {{ range .Values.ingress.hosts }}{{ tpl .host $ }} {{ end }}
+{{- else if .Values.httpRoute.enabled }}
+HTTPRoute:    {{ join " " .Values.httpRoute.hostnames }}
+{{- else }}
+
+No ingress or HTTPRoute is enabled. Route these paths of your mail host to the
+service above (and nothing else; /admin and /metrics must stay internal):
+  /Microsoft-Server-ActiveSync
+  /autodiscover/autodiscover.xml (and the Autodiscover/AutoDiscover spellings)
+Allow request timeouts of about an hour: Ping and Sync are long-polling.
+{{- end }}
+{{- if not .Values.persistence.enabled }}
+
+WARNING: persistence is disabled. Device and sync state is lost on every pod
+restart and all phones will have to resync.
+{{- end }}
+{{- if .Values.admin.enabled }}
+
+Admin API token:
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "eas.adminSecretName" . }} -o jsonpath='{.data.{{ include "eas.adminSecretKey" . }}}' | base64 -d
+
+List devices:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "eas.fullname" . }} 8080:{{ .Values.service.port }}
+  curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/admin/devices
+{{- end }}
+
+Check a deployment end to end, playing a phone:
+  kubectl -n {{ .Release.Namespace }} run eas-probe --rm -it --restart=Never \
+    --image={{ include "eas.image" . }} -- probe {{ include "eas.publicUrl" . }} <user> <password>

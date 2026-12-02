@@ -1,0 +1,261 @@
+# Default values for stalwart-activesync.
+#
+# Minimal install:
+#
+#   helm install eas oci://ghcr.io/co-box/charts/stalwart-activesync \
+#     --set stalwart.url=http://stalwart.mail.svc:8080 \
+#     --set publicUrl=https://mail.example.org
+#
+# Then route /Microsoft-Server-ActiveSync and the autodiscover paths of your
+# mail host to the gateway (ingress.enabled or httpRoute.enabled below, or
+# your own proxy pointed at the service).
+
+# -- Override the chart name used in resource names.
+nameOverride: ""
+# -- Override the full resource name.
+fullnameOverride: ""
+
+image:
+  # -- Gateway image.
+  repository: ghcr.io/co-box/stalwart-activesync
+  # -- Image tag; defaults to the chart's appVersion.
+  tag: ""
+  # -- Pin by digest (sha256:...); takes precedence over the tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+# -- Pull secrets for a private registry, e.g. [{name: ghcr}].
+imagePullSecrets: []
+
+# -- Stalwart connection.
+stalwart:
+  # -- (required) Stalwart's HTTP root as the gateway sees it, usually the
+  # in-cluster service, e.g. http://stalwart.mail.svc.cluster.local:8080.
+  url: ""
+  # -- Reach the JMAP API, blobs and push at `stalwart.url` even though
+  # Stalwart's session names its public https:// hostname.
+  rewriteUrls: true
+
+# -- (required) Public origin phones use, e.g. https://mail.example.org.
+# Autodiscover points devices at <publicUrl>/Microsoft-Server-ActiveSync.
+# Left empty, it is derived from the first ingress or HTTPRoute host.
+publicUrl: ""
+
+config:
+  # -- Take the client IP from X-Forwarded-For. Keep true behind an ingress.
+  trustForwarded: true
+  # -- Largest request body in MiB (attachments are sent inside it).
+  maxBodyMb: 50
+  # -- How long a successful login is reused, in seconds.
+  authCacheSecs: 300
+  # -- Refuse commands from devices without a policy key; remote wipe needs it.
+  requireProvisioning: true
+  # -- RUST_LOG filter. `debug` logs decoded request bodies.
+  logLevel: info
+
+# -- State database URL. Empty uses SQLite on the persistent volume
+# (sqlite:///data/eas.db).
+databaseUrl: ""
+
+# -- Admin API (/admin/devices...). It is off unless a token is configured.
+admin:
+  enabled: true
+  # -- Bearer token. Leave empty to generate one, kept across upgrades.
+  # Prefer existingSecret in production.
+  token: ""
+  # -- Name of an existing Secret holding the token.
+  existingSecret: ""
+  # -- Key in that Secret.
+  existingSecretKey: admin-token
+
+# -- Extra environment variables, e.g. [{name: FOO, value: bar}] or valueFrom.
+extraEnv: []
+# -- Extra envFrom sources (ConfigMaps or Secrets).
+extraEnvFrom: []
+
+# -- Always 1: the default SQLite state cannot be shared between pods.
+replicaCount: 1
+
+# -- Deployment strategy. Recreate avoids two pods opening the same SQLite
+# file during a rollout (and RWO volumes cannot attach twice anyway).
+strategy:
+  type: Recreate
+
+# -- Seconds to wait for open long-polling requests (Ping, Sync) on shutdown.
+# Devices reconnect on their own, so a short grace period is fine.
+terminationGracePeriodSeconds: 30
+
+# -- Revisions kept for rollback.
+revisionHistoryLimit: 3
+
+persistence:
+  # -- Keep device and sync state across restarts. Without it every device
+  # has to re-provision and resync after each pod restart.
+  enabled: true
+  # -- Use an existing PersistentVolumeClaim.
+  existingClaim: ""
+  # -- Storage class; "" uses the cluster default, "-" disables dynamic provisioning.
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 1Gi
+  annotations: {}
+  # -- Keep the PVC when the release is uninstalled.
+  retain: true
+  # -- Mount path of the state volume.
+  mountPath: /data
+
+serviceAccount:
+  create: true
+  # -- Name; generated from the fullname when empty.
+  name: ""
+  annotations: {}
+  # -- The gateway does not talk to the Kubernetes API.
+  automountServiceAccountToken: false
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+# -- Container port the gateway listens on (EAS_LISTEN).
+containerPort: 8080
+
+service:
+  type: ClusterIP
+  port: 8080
+  annotations: {}
+  labels: {}
+  # -- For type LoadBalancer.
+  loadBalancerIP: ""
+  loadBalancerSourceRanges: []
+  # -- Local keeps the real client IP for LoadBalancer/NodePort services.
+  externalTrafficPolicy: ""
+  nodePort: ""
+
+# -- Ingress that exposes ONLY the ActiveSync endpoint and the autodiscover
+# paths. /admin and /metrics are never routed.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # -- Add long-polling timeouts and body-size annotations for ingress-nginx
+  # when the class name contains "nginx". Ping and Sync requests are held
+  # open for up to an hour.
+  nginxDefaults: true
+  hosts:
+    - host: mail.example.org
+  # -- Also route the autodiscover paths (on every host, including e.g.
+  # autodiscover.example.org listed above).
+  autodiscover: true
+  tls: []
+  #  - secretName: mail-example-org-tls
+  #    hosts:
+  #      - mail.example.org
+
+# -- Gateway API HTTPRoute, as an alternative to the Ingress.
+httpRoute:
+  enabled: false
+  annotations: {}
+  labels: {}
+  # -- e.g. [{name: public, namespace: gateway-system, sectionName: https}]
+  parentRefs: []
+  hostnames:
+    - mail.example.org
+  autodiscover: true
+  # -- Request timeout; long-polling Ping/Sync needs more than the default.
+  timeout: 65m
+
+livenessProbe:
+  enabled: true
+  initialDelaySeconds: 5
+  periodSeconds: 20
+  timeoutSeconds: 3
+  failureThreshold: 3
+readinessProbe:
+  enabled: true
+  initialDelaySeconds: 2
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+startupProbe:
+  enabled: true
+  periodSeconds: 2
+  timeoutSeconds: 3
+  failureThreshold: 30
+
+resources: {}
+#  requests:
+#    cpu: 50m
+#    memory: 64Mi
+#  limits:
+#    memory: 512Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+priorityClassName: ""
+# -- Extra DNS settings for the pod.
+dnsConfig: {}
+
+metrics:
+  # -- Add prometheus.io/* scrape annotations to the pod.
+  podAnnotations: false
+  serviceMonitor:
+    # -- Create a prometheus-operator ServiceMonitor for /metrics.
+    enabled: false
+    namespace: ""
+    labels: {}
+    interval: 30s
+    scrapeTimeout: 10s
+    relabelings: []
+    metricRelabelings: []
+
+# -- NetworkPolicy restricting who may reach the gateway's port.
+networkPolicy:
+  enabled: false
+  # -- Peers allowed to connect (ingress controller, Prometheus, admin tools).
+  # Empty allows all sources.
+  from: []
+  #  - namespaceSelector:
+  #      matchLabels:
+  #        kubernetes.io/metadata.name: ingress-nginx
+  # -- Restrict egress to DNS and these peers/ports (Stalwart). Empty leaves
+  # egress unrestricted.
+  egress: []
+  #  - to:
+  #      - namespaceSelector:
+  #          matchLabels:
+  #            kubernetes.io/metadata.name: mail
+  #    ports:
+  #      - port: 8080
+  #        protocol: TCP
+
+extraVolumes: []
+extraVolumeMounts: []
+initContainers: []
+# -- Extra containers in the pod.
+sidecars: []
+# -- Extra manifests rendered with the release (strings are templated).
+extraObjects: []
+
+# -- `helm test` pod that calls /healthz through the service.
+tests:
+  enabled: true
+  image:
+    repository: busybox
+    tag: "1.36"

@@ -1,0 +1,18 @@
+apiVersion: v2
+name: stalwart-activesync
+description: Exchange ActiveSync gateway for Stalwart, so phone mail, calendar and contacts apps sync with a Stalwart account.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/co-box/stalwart-activesync
+sources:
+  - https://github.com/co-box/stalwart-activesync
+keywords:
+  - activesync
+  - eas
+  - stalwart
+  - jmap
+  - mail
+license: AGPL-3.0-only
+annotations:
+  artifacthub.io/license: AGPL-3.0-only

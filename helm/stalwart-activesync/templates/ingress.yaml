@@ -1,0 +1,55 @@
+{{- if .Values.ingress.enabled -}}
+{{- $fullName := include "eas.fullname" . -}}
+{{- $port := .Values.service.port -}}
+{{- $annotations := dict -}}
+{{- if and .Values.ingress.nginxDefaults (contains "nginx" (.Values.ingress.className | default "")) -}}
+{{- /* Ping and Sync are long-polling requests held open for up to an hour. */ -}}
+{{- $_ := set $annotations "nginx.ingress.kubernetes.io/proxy-read-timeout" "3900" -}}
+{{- $_ := set $annotations "nginx.ingress.kubernetes.io/proxy-send-timeout" "3900" -}}
+{{- $_ := set $annotations "nginx.ingress.kubernetes.io/proxy-body-size" (printf "%vm" .Values.config.maxBodyMb) -}}
+{{- $_ := set $annotations "nginx.ingress.kubernetes.io/proxy-request-buffering" "off" -}}
+{{- end -}}
+{{- $annotations = merge (deepCopy (.Values.ingress.annotations | default dict)) $annotations -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $fullName }}
+  labels:
+    {{- include "eas.labels" . | nindent 4 }}
+  {{- with $annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- tpl (toYaml .) $ | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range .Values.ingress.hosts }}
+    - host: {{ tpl .host $ | quote }}
+      http:
+        paths:
+          - path: /Microsoft-Server-ActiveSync
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fullName }}
+                port:
+                  number: {{ $port }}
+          {{- if $.Values.ingress.autodiscover }}
+          {{- range (include "eas.autodiscoverPaths" $ | fromYamlArray) }}
+          - path: {{ . }}
+            pathType: Exact
+            backend:
+              service:
+                name: {{ $fullName }}
+                port:
+                  number: {{ $port }}
+          {{- end }}
+          {{- end }}
+    {{- end }}
+{{- end }}

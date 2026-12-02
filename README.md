@@ -74,6 +74,18 @@ cargo run --release -p eas-server
 | `STALWART_REWRITE_URLS` | `true` | Reach the JMAP API, blobs and push at `STALWART_URL` even though Stalwart's session names its public `https://` hostname |
 | `RUST_LOG` | `info` | Log filter; `debug` logs decoded request bodies (opaque data is never logged) |
 
+### Kubernetes
+
+A Helm chart lives in [helm/stalwart-activesync](helm/stalwart-activesync/README.md) and is published to GHCR as an OCI artifact:
+
+```sh
+helm install eas oci://ghcr.io/co-box/charts/stalwart-activesync --version 0.1.0 \
+  --set stalwart.url=http://stalwart.mail.svc.cluster.local:8080 \
+  --set publicUrl=https://mail.example.org
+```
+
+It adds optional Ingress or Gateway API routes for just the EAS and autodiscover paths (with long-polling timeouts), a persistent volume for the state database, a generated admin token, a ServiceMonitor and a NetworkPolicy.
+
 ### Admin API and metrics
 
 With `EAS_ADMIN_TOKEN` set, the gateway serves a small admin API on its own port. Don't route `/admin` or `/metrics` through the public proxy.

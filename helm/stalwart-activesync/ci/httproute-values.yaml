@@ -1,0 +1,16 @@
+stalwart:
+  url: http://stalwart:8080
+persistence:
+  enabled: false
+admin:
+  enabled: false
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+httpRoute:
+  enabled: true
+  parentRefs:
+    - name: public
+      namespace: gateway-system
+      sectionName: https
+  hostnames:
+    - mail.example.org
